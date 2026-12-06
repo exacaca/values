@@ -19,7 +19,25 @@
     return isNaN(t) ? esc(d) : t.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
   };
   const color = (r) => `var(--${RARITIES.includes(r) ? r : "common"})`;
-  const img = (p) => esc(p.image || PLACEHOLDER);
+  // Pet pictures: the same source as the game's ItemIconFetcher (AMVGG through the images.weserv.nl proxy),
+  // then the exported Roblox image, then Adopt Me's own CDN. A broken picture moves on to the next one.
+  const PROXY = (src) => `https://images.weserv.nl/?url=${src}&w=300&output=webp`;
+  const amvgg = (name) => PROXY("ssl:amvgg.com/items/" + encodeURIComponent(String(name).replace(/['’]/g, "")) + ".webp");
+  const playadopt = (id) => PROXY("ssl:sharedmedia.playadopt.me/items/" + encodeURIComponent(id) + ".png");
+  const NEXT_IMG = new Map();
+  const srcFor = (p) => {
+    if (p._src) return p._src;
+    const list = [amvgg(p.name), p.image, playadopt(p.id), PLACEHOLDER].filter(Boolean);
+    for (let i = 0; i < list.length - 1; i++) if (!NEXT_IMG.has(list[i])) NEXT_IMG.set(list[i], list[i + 1]);
+    return (p._src = list[0]);
+  };
+  document.addEventListener("error", (e) => {
+    const t = e.target;
+    if (t.tagName !== "IMG") return;
+    const next = NEXT_IMG.get(t.getAttribute("src"));
+    if (next) t.src = next;
+  }, true);
+  const img = (p) => esc(srcFor(p));
 
   document.title = SITE.brand + " Values";
   $("#brand").textContent = SITE.brand;
@@ -91,7 +109,7 @@
     movePill();
     view.classList.add("leaving");
     setTimeout(() => {
-      ({ values: renderValues, pet: () => renderPet(decodeURIComponent(arg || "")), trade: renderTrade, about: renderAbout, admin: renderAdmin, exist: renderExist }[page] || renderHome)();
+      ({ values: renderValues, pet: () => renderPet(decodeURIComponent(arg || "")), changes: renderChanges, trade: renderTrade, about: renderAbout, admin: renderAdmin, exist: renderExist }[page] || renderHome)();
       window.scrollTo({ top: 0 });
       requestAnimationFrame(() => view.classList.remove("leaving"));
     }, view.innerHTML ? 260 : 0);
@@ -305,6 +323,81 @@
     list.forEach((p, i) => { const r = rows[p.id]; if (r) { r.querySelector(".rank").textContent = i + 1; box.appendChild(r); } });
   }
 
+  // ---------- value changes ----------
+  // Every value change (from each pet's graph points) and demand change (demandHistory), newest first.
+  const DEMANDS = ["Terrible", "Low", "Medium", "High", "Very High", "Insane"];
+  const ARROW = {
+    up: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>`,
+    down: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>`,
+  };
+  function allChanges() {
+    const list = [];
+    for (const p of pets) {
+      const h = (p.v.history || []).filter((x) => typeof x.value === "number" && x.date).sort((a, b) => (a.date < b.date ? -1 : 1));
+      for (let i = 1; i < h.length; i++) {
+        const a = h[i - 1].value, b = h[i].value;
+        if (a === b || a <= 0) continue; // a first value (from 0) isn't a change
+        list.push({ p, kind: "value", date: h[i].date, from: a, to: b, up: b > a, pct: ((b - a) / a) * 100 });
+      }
+      const d = (p.v.demandHistory || []).filter((x) => x.date && x.demand).sort((a, b) => (a.date < b.date ? -1 : 1));
+      for (let i = 1; i < d.length; i++) {
+        const a = DEMANDS.indexOf(d[i - 1].demand), b = DEMANDS.indexOf(d[i].demand);
+        if (d[i].demand === d[i - 1].demand) continue;
+        list.push({ p, kind: "demand", date: d[i].date, from: d[i - 1].demand, to: d[i].demand, up: b > a });
+      }
+    }
+    return list.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : Math.abs(b.pct || 0) - Math.abs(a.pct || 0)));
+  }
+  function renderChanges() {
+    const all = allChanges();
+    const ups = all.filter((c) => c.up).length;
+    view.innerHTML = `
+      <div class="list-head">
+        <div><div class="eyebrow rise">${num(all.length)} changes</div><h1 class="title rise" style="animation-delay:.05s">Value Changes</h1></div>
+        <label class="search rise" style="animation-delay:.1s">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" opacity=".6"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="cq" placeholder="Search pets…" value="${esc(state.changeQ || "")}" autocomplete="off">
+        </label>
+      </div>
+      <div class="csummary">
+        <div class="glass rise" style="animation-delay:.12s"><span class="arrow up">${ARROW.up}</span><div><b>${num(ups)}</b><span>Went up</span></div></div>
+        <div class="glass rise" style="animation-delay:.16s"><span class="arrow down">${ARROW.down}</span><div><b>${num(all.length - ups)}</b><span>Went down</span></div></div>
+        <div class="glass rise" style="animation-delay:.2s"><span class="arrow up demand">${ARROW.up}</span><div><b>${num(all.filter((c) => c.kind === "demand").length)}</b><span>Demand changes</span></div></div>
+      </div>
+      <div class="chips rise" style="animation-delay:.22s">
+        ${[["all", "All"], ["value", "Value"], ["demand", "Demand"], ["up", "Went up"], ["down", "Went down"]]
+          .map(([k, l]) => `<button class="chip ${(state.changeF || "all") === k ? "on" : ""}" data-f="${k}">${l}</button>`).join("")}
+      </div>
+      <div class="changes glass rise" style="animation-delay:.26s" id="clist"></div>`;
+    const draw = () => {
+      const q = (state.changeQ || "").trim().toLowerCase(), f = state.changeF || "all";
+      const list = all.filter((c) => (!q || c.p.name.toLowerCase().includes(q)) &&
+        (f === "all" || f === c.kind || (f === "up" && c.up) || (f === "down" && !c.up)));
+      $("#clist").innerHTML = list.length ? list.slice(0, 400).map((c) => `
+        <div class="crow" data-id="${esc(c.p.id)}" style="--c:${color(c.p.rarity)}">
+          <span class="arrow ${c.up ? "up" : "down"} ${c.kind === "demand" ? "demand" : ""}">${ARROW[c.up ? "up" : "down"]}</span>
+          <img src="${img(c.p)}" alt="" loading="lazy">
+          <span class="cname">${esc(c.p.name)}<small><span class="kind-tag">${c.kind === "value" ? "Value" : "Demand"}</span>${
+            c.kind === "value" ? `${num(c.from)} → <b>${num(c.to)}</b>` : `${esc(c.from)} → <b>${esc(c.to)}</b>`}</small></span>
+          <span class="cdate">${date(c.date)}</span>
+          <span class="cmove ${c.up ? "up" : "down"}">${c.kind === "value"
+            ? `<span>${c.up ? "+" : "−"}${num(Math.abs(Math.round((c.to - c.from) * 100) / 100))}</span><span class="pct">${c.up ? "▲" : "▼"} ${Math.abs(c.pct).toFixed(1)}%</span>`
+            : `<span>${esc(c.to)}</span><span class="pct">${c.up ? "▲ Demand up" : "▼ Demand down"}</span>`}</span>
+        </div>`).join("") : `<p class="empty">No changes${q ? ` for “${esc(q)}”` : ""} yet.</p>`;
+    };
+    draw();
+    $("#cq").addEventListener("input", (e) => { state.changeQ = e.target.value; draw(); });
+    view.querySelectorAll(".chip").forEach((b) => b.addEventListener("click", () => {
+      state.changeF = b.dataset.f;
+      view.querySelectorAll(".chip").forEach((c) => c.classList.toggle("on", c === b));
+      draw();
+    }));
+    $("#clist").addEventListener("click", (e) => {
+      const r = e.target.closest(".crow");
+      if (r) location.hash = "#/pet/" + encodeURIComponent(r.dataset.id);
+    });
+  }
+
   // ---------- trade calculator ----------
   function renderTrade() {
     const total = (side) => state.trade[side].reduce((s, id) => s + (byId[id].v.value || 0), 0);
@@ -357,7 +450,7 @@
       <div class="eyebrow rise">Who we are</div>
       <h1 class="title rise" style="animation-delay:.05s">About Us</h1>
       <div class="glass rise" style="animation-delay:.1s"><p>${esc(SITE.about || "")}</p></div>
-      <div class="glass rise" style="animation-delay:.16s"><p>Values are set by our staff from real trades and are a guide, not a rule. Always trade at your own risk.</p></div>
+      <div class="glass rise" style="animation-delay:.16s"><p>Values are a guide, not a rule: 1 Frost Dragon (Fly Ride) = 100. Always trade at your own risk.</p></div>
     </div>`;
   }
 
@@ -483,6 +576,12 @@
       let val = inp.value.trim();
       if (inp.type === "number" && val !== "") val = Number(val);
       if (val === "") delete o[k]; else o[k] = val;
+      // demand changes go in demandHistory so they show on the Value Changes page
+      if (k === "demand" && val !== "") {
+        const dh = (o.demandHistory = o.demandHistory || []), last = dh[dh.length - 1], t = today();
+        if (last && last.date === t) last.demand = val;
+        else if (!last || last.demand !== val) dh.push({ date: t, demand: val });
+      }
       if (k === "value" && val !== "" && admin.auto) {
         const h = (o.history = o.history || []), last = h[h.length - 1], t = today();
         if (last && last.date === t) last.value = val;
