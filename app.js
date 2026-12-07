@@ -39,6 +39,23 @@
   }, true);
   const img = (p) => esc(srcFor(p));
 
+  // The 12 versions of a pet. VALUES[kind].variants holds a value for each; "value" is the Fly Ride one.
+  const VARIANTS = [
+    ["np", "No Potion"], ["f", "Fly"], ["r", "Ride"], ["fr", "Fly Ride"],
+    ["n", "Neon"], ["nf", "Neon Fly"], ["nr", "Neon Ride"], ["nfr", "Neon Fly Ride"],
+    ["m", "Mega"], ["mf", "Mega Fly"], ["mr", "Mega Ride"], ["mfr", "Mega Fly Ride"],
+  ];
+  const VARIANT_NAME = Object.fromEntries(VARIANTS);
+  const variantName = (k) => VARIANT_NAME[k] || k;
+  const variantShort = (k) => (k === "np" ? "NP" : k.toUpperCase());
+  const round2 = (n) => Math.round(n * 100) / 100;
+  function variantValue(p, k) {
+    const v = p.v || {}, list = v.variants || {};
+    if (typeof list[k] === "number") return list[k];
+    if (k === "fr" || / egg$/i.test(p.name)) return typeof v.value === "number" ? v.value : null;
+    return null;
+  }
+
   document.title = SITE.brand + " Values";
   $("#brand").textContent = SITE.brand;
   $("#foot").textContent = `© ${new Date().getFullYear()} ${SITE.brand}. Not affiliated with Roblox.`;
@@ -220,6 +237,12 @@
         ${[["Value", num(v.value)], ["Exist Count", existSpan(p)],["Demand", v.demand ? esc(v.demand) : "—"], ["Updated", date(v.updated)]]
           .map(([l, val], i) => `<div class="stat glass rise" ${d(4 + i)}><span>${l}</span><b>${val}</b></div>`).join("")}
       </div>
+      ${isEgg(p) ? "" : `<h2 class="section-title rise" ${d(7)}>Value by Version</h2>
+      <div class="types vtypes glass rise" ${d(7)}>
+        <div></div>${["No Potion", "Fly", "Ride", "Fly Ride"].map((l) => `<div class="th">${l}</div>`).join("")}
+        ${[["Normal", ["np", "f", "r", "fr"]], ["Neon", ["n", "nf", "nr", "nfr"]], ["Mega Neon", ["m", "mf", "mr", "mfr"]]]
+          .map(([gl, keys]) => `<div class="th row">${gl}</div>${keys.map((k) => `<div class="cell ${k === "fr" ? "main" : ""}">${num(variantValue(p, k))}</div>`).join("")}`).join("")}
+      </div>`}
       ${isEgg(p) ? "" : `<h2 class="section-title rise" ${d(8)}>Exist Count by Type <span class="eyebrow"><span class="live-dot"></span>Live</span></h2>
       <div class="types glass rise" ${d(8)}>
         <div></div>${POTIONS.map(([, l]) => `<div class="th">${l}</div>`).join("")}
@@ -399,17 +422,22 @@
   }
 
   // ---------- trade calculator ----------
+  // A side shows 9 slots, and 18 once the first 9 are full. Each slot is a pet + one of its 12 versions.
+  const MAX_SLOTS = 18;
   function renderTrade() {
-    const total = (side) => state.trade[side].reduce((s, id) => s + (byId[id].v.value || 0), 0);
-    const side = (key, label, i) => `
+    const total = (side) => state.trade[side].reduce((s, it) => s + (variantValue(byId[it.id], it.vr) || 0), 0);
+    const side = (key, label, i) => {
+      const list = state.trade[key], slots = list.length >= 9 ? MAX_SLOTS : 9;
+      return `
       <div class="side glass rise" style="animation-delay:${i * 0.08}s">
-        <div class="side-head"><span class="eyebrow">${label}</span><b>${num(total(key))}</b></div>
-        <div class="slots">${Array.from({ length: 9 }, (_, n) => {
-          const id = state.trade[key][n], p = id && byId[id];
-          return p ? `<div class="slot filled" data-side="${key}" data-n="${n}" title="Remove ${esc(p.name)}"><img src="${img(p)}" alt=""><small>${num(p.v.value)}</small></div>`
+        <div class="side-head"><span class="eyebrow">${label} · ${list.length}/${slots}</span><b>${num(round2(total(key)))}</b></div>
+        <div class="slots ${slots > 9 ? "big" : ""}">${Array.from({ length: slots }, (_, n) => {
+          const it = list[n], p = it && byId[it.id];
+          return p ? `<div class="slot filled" data-side="${key}" data-n="${n}" title="Remove ${esc(p.name)} (${esc(variantName(it.vr))})"><img src="${img(p)}" alt=""><span class="vtag ${it.vr[0] === "m" ? "mega" : it.vr[0] === "n" && it.vr !== "np" ? "neon" : ""}">${esc(variantShort(it.vr))}</span><small>${num(variantValue(p, it.vr))}</small></div>`
                    : `<div class="slot" data-side="${key}" data-n="${n}">+</div>`;
         }).join("")}</div>
       </div>`;
+    };
     const a = total("you"), b = total("them");
     const verdict = !a && !b ? ["—", ""] : b > a * 1.05 ? ["WIN", "win"] : b < a * 0.95 ? ["LOSE", "lose"] : ["FAIR", ""];
     view.innerHTML = `
@@ -422,26 +450,45 @@
     view.querySelectorAll(".slot").forEach((el) => el.addEventListener("click", () => {
       const list = state.trade[el.dataset.side];
       if (el.classList.contains("filled")) { list.splice(+el.dataset.n, 1); rerender(); }
-      else openPicker((id) => { list.push(id); rerender(); });
+      else if (list.length < MAX_SLOTS) openPicker((id, vr) => { list.push({ id, vr }); rerender(); });
     }));
     function rerender() { const y = scrollY; renderTrade(); view.querySelectorAll(".rise").forEach((e) => (e.style.animation = "none", e.style.opacity = 1, e.style.transform = "none")); scrollTo(0, y); }
   }
+  // Pick a pet, then which version of it (No Potion ... Mega Fly Ride) with each version's value.
   function openPicker(onPick) {
     const wrap = document.createElement("div");
     wrap.className = "picker";
-    wrap.innerHTML = `<div class="glass"><label class="search"><input placeholder="Search pets…" autocomplete="off"></label><div class="grid"></div></div>`;
+    wrap.innerHTML = `<div class="panel glass"><label class="search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" opacity=".6"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input placeholder="Search pets…" autocomplete="off"></label><div class="grid"></div></div>`;
     document.body.appendChild(wrap);
-    const input = $("input", wrap), grid = $(".grid", wrap);
-    const draw = () => (grid.innerHTML = filtered(input.value, "all").slice(0, 60).map((p, i) => card(p, i)).join(""));
+    const panel = $(".panel", wrap), input = $("input", wrap), grid = $(".grid", wrap);
+    const close = () => { wrap.remove(); document.removeEventListener("keydown", onKey); };
+    const draw = () => (grid.innerHTML = filtered(input.value, "all").slice(0, 80).map((p, i) => card(p, i)).join(""));
+    const choose = (p) => {
+      const list = isEgg(p) ? [["np", "Egg"]] : VARIANTS;
+      panel.innerHTML = `
+        <div class="vhead"><button class="btn small" data-back>← Back</button>
+          <img src="${img(p)}" alt=""><div><b>${esc(p.name)}</b><span class="eyebrow">Pick a version</span></div></div>
+        <div class="vgrid">${list.map(([k, l]) => `<button class="vbtn ${k[0] === "m" ? "mega" : k[0] === "n" && k !== "np" ? "neon" : ""}" data-vr="${k}">
+          <span>${esc(l)}</span><b>${num(variantValue(p, k))}</b></button>`).join("")}</div>`;
+      panel.querySelector("[data-back]").addEventListener("click", (e) => { e.stopPropagation(); reset(); });
+      panel.querySelectorAll(".vbtn").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); onPick(p.id, b.dataset.vr); close(); }));
+    };
+    const reset = () => {
+      panel.innerHTML = `<label class="search"><input placeholder="Search pets…" autocomplete="off"></label><div class="grid"></div>`;
+      const i2 = $("input", panel), g2 = $(".grid", panel);
+      const d2 = () => (g2.innerHTML = filtered(i2.value, "all").slice(0, 80).map((p, i) => card(p, i)).join(""));
+      d2(); i2.focus(); i2.addEventListener("input", d2);
+    };
     draw();
     input.focus();
     input.addEventListener("input", draw);
     wrap.addEventListener("click", (e) => {
       const c = e.target.closest(".card");
-      if (c) { onPick(c.dataset.id); wrap.remove(); }
-      else if (e.target === wrap) wrap.remove();
+      if (c) choose(byId[c.dataset.id]);
+      else if (e.target === wrap) close();
     });
-    document.addEventListener("keydown", function k(e) { if (e.key === "Escape") { wrap.remove(); document.removeEventListener("keydown", k); } });
+    function onKey(e) { if (e.key === "Escape") close(); }
+    document.addEventListener("keydown", onKey);
   }
 
   // ---------- about ----------
@@ -504,7 +551,8 @@
         <section id="editor"></section>
       </div>`;
     const drawList = () => {
-      $("#alist").innerHTML = `<div class="arow site ${admin.sel === "__site" ? "on" : ""}" data-id="__site">⚙ Site settings</div>` +
+      $("#alist").innerHTML = `<div class="arow site publish ${admin.sel === "__publish" ? "on" : ""}" data-id="__publish">⬆ Publish / upload values</div>` +
+        `<div class="arow site ${admin.sel === "__site" ? "on" : ""}" data-id="__site">⚙ Site settings</div>` +
         filtered($("#aq").value, "all").map((p) => `<div class="arow ${admin.sel === p.id ? "on" : ""}" data-id="${esc(p.id)}">
           <img src="${img(p)}" loading="lazy" alt=""><span>${esc(p.name)}</span><b>${num((VALUES[p.id] || {}).value)}</b></div>`).join("");
     };
@@ -515,12 +563,123 @@
     renderEditor(admin.sel);
   }
 
+  // ---------- publish to GitHub from the admin panel ----------
+  // Writes data/values.js in the site's GitHub repo with the GitHub API, so values go live without
+  // opening GitHub. Needs a fine-grained token with "Contents: Read and write" on that repo only.
+  // The token stays in this browser (only if "Remember" is ticked) and is never put in the site's files.
+  const GH = {
+    get repo() { return localStorage.getItem("gh_repo") || "exacaca/values"; },
+    get branch() { return localStorage.getItem("gh_branch") || "main"; },
+    token: sessionStorage.getItem("gh_token") || localStorage.getItem("gh_token") || "",
+  };
+  const b64 = (text) => {
+    const bytes = new TextEncoder().encode(text);
+    let s = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(s);
+  };
+  // reads window.SITE / window.VALUES out of a values.js file without running it
+  function parseValuesFile(text) {
+    const grab = (name) => {
+      const m = text.match(new RegExp("window\\." + name + "\\s*=\\s*"));
+      if (!m) return null;
+      const start = m.index + m[0].length;
+      let depth = 0, inStr = false, esc2 = false;
+      for (let i = start; i < text.length; i++) {
+        const c = text[i];
+        if (inStr) { if (esc2) esc2 = false; else if (c === "\\") esc2 = true; else if (c === '"') inStr = false; continue; }
+        if (c === '"') inStr = true;
+        else if (c === "{") depth++;
+        else if (c === "}" && --depth === 0) return JSON.parse(text.slice(start, i + 1));
+      }
+      return null;
+    };
+    const values = grab("VALUES"), site = grab("SITE");
+    if (!values || typeof values !== "object") throw new Error("This file has no window.VALUES.");
+    return { values, site };
+  }
+  async function ghPublish(text, message) {
+    if (!GH.token) throw new Error("Paste your GitHub token first.");
+    const url = `https://api.github.com/repos/${GH.repo}/contents/data/values.js`;
+    const headers = { Authorization: "Bearer " + GH.token, Accept: "application/vnd.github+json" };
+    const cur = await fetch(`${url}?ref=${encodeURIComponent(GH.branch)}`, { headers, cache: "no-store" });
+    if (cur.status === 401) throw new Error("GitHub refused the token (expired or wrong).");
+    const sha = cur.ok ? (await cur.json()).sha : undefined;
+    const r = await fetch(url, { method: "PUT", headers, body: JSON.stringify({ message, content: b64(text), sha, branch: GH.branch }) });
+    if (!r.ok) {
+      const e = await r.json().catch(() => ({}));
+      throw new Error(`GitHub said ${r.status}: ${e.message || "error"}${r.status === 403 || r.status === 404 ? " (does the token have Contents: Read and write on " + GH.repo + "?)" : ""}`);
+    }
+    return (await r.json()).commit;
+  }
+  function applyValues(parsed) {
+    for (const k of Object.keys(VALUES)) delete VALUES[k];
+    Object.assign(VALUES, parsed.values);
+    if (parsed.site) Object.assign(SITE, parsed.site);
+    pets.forEach((p) => (p.v = VALUES[p.id] || {}));
+  }
+  function renderPublish(ed) {
+    ed.innerHTML = `<div class="glass ed rise">
+      <h2>Publish values</h2>
+      <p class="hint">Puts <b>data/values.js</b> on the live website straight from here. It's live about a minute later.</p>
+      <h3>1. GitHub access <small>one time</small></h3>
+      <div class="fields">
+        <label class="field"><span>Repository</span><input id="ghrepo" value="${esc(GH.repo)}"></label>
+        <label class="field"><span>Branch</span><input id="ghbranch" value="${esc(GH.branch)}"></label>
+        <label class="field wide"><span>Token</span><input id="ghtoken" type="password" placeholder="github_pat_…" value="${esc(GH.token)}" autocomplete="off"></label>
+      </div>
+      <label class="check"><input type="checkbox" id="ghremember" ${localStorage.getItem("gh_token") ? "checked" : ""}> Remember the token on this device</label>
+      <p class="hint">Make it at GitHub → Settings → Developer settings → Fine-grained tokens: only this repository, permission <b>Contents: Read and write</b>. Never share it.</p>
+      <h3>2. Upload a values file</h3>
+      <p class="hint">Pick the values.js file you got (for example the daily update). It's checked, shown here, and published.</p>
+      <div class="upload"><input type="file" id="ghfile" accept=".js,text/javascript"><button class="btn primary" id="ghup">Upload & publish</button></div>
+      <h3>Or publish the changes made in this panel</h3>
+      <button class="btn" id="ghpub">Publish my changes</button>
+      <p id="ghstatus" class="ghstatus"></p>
+    </div>`;
+    const status = (t, kind = "") => { const s = $("#ghstatus"); s.textContent = t; s.className = "ghstatus " + kind; };
+    const saveAccess = () => {
+      localStorage.setItem("gh_repo", $("#ghrepo").value.trim() || "exacaca/values");
+      localStorage.setItem("gh_branch", $("#ghbranch").value.trim() || "main");
+      GH.token = $("#ghtoken").value.trim();
+      sessionStorage.setItem("gh_token", GH.token);
+      if ($("#ghremember").checked) localStorage.setItem("gh_token", GH.token); else localStorage.removeItem("gh_token");
+    };
+    ["#ghrepo", "#ghbranch", "#ghtoken", "#ghremember"].forEach((s) => $(s).addEventListener("change", saveAccess));
+    $("#ghup").addEventListener("click", async () => {
+      saveAccess();
+      const file = $("#ghfile").files[0];
+      if (!file) return status("Pick a values.js file first.", "bad");
+      try {
+        const text = await file.text();
+        if (!text.startsWith("//")) throw new Error("That doesn't look like a values.js file.");
+        const parsed = parseValuesFile(text);
+        const n = Object.keys(parsed.values).length;
+        status(`Publishing ${n} pet values…`);
+        const commit = await ghPublish(text, `Update values (${n} pets) from the admin panel`);
+        applyValues(parsed);
+        admin.dirty = false;
+        status(`Published ✓ ${n} pet values (commit ${commit.sha.slice(0, 7)}). The live site updates in about a minute.`, "good");
+      } catch (e) { status(e.message, "bad"); }
+    });
+    $("#ghpub").addEventListener("click", async () => {
+      saveAccess();
+      try {
+        status("Publishing…");
+        const commit = await ghPublish(fileText(), "Update values from the admin panel");
+        admin.dirty = false;
+        status(`Published ✓ (commit ${commit.sha.slice(0, 7)}). The live site updates in about a minute.`, "good");
+      } catch (e) { status(e.message, "bad"); }
+    });
+  }
+
   function renderEditor(id) {
     const ed = $("#editor");
     admin.sel = id;
     document.querySelectorAll(".arow").forEach((r) => r.classList.toggle("on", r.dataset.id === id));
     const row = (pid) => { const b = document.querySelector(`.arow[data-id="${CSS.escape(pid)}"] b`); if (b) b.innerHTML = num((VALUES[pid] || {}).value); };
 
+    if (id === "__publish") return renderPublish(ed);
     if (id === "__site") {
       const labels = { brand: "Brand name", tagline: "Home page text", about: "About Us text" };
       ed.innerHTML = `<div class="glass ed rise"><h2>Site settings</h2>${Object.keys(labels).map((k) =>
@@ -545,6 +704,8 @@
         ${f("Value", "value", "number", 'min="0" step="any"')}${f("Demand", "demand", "text", 'list="demands" placeholder="e.g. High"')}
         ${f("Updated", "updated", "date")}${f("Released on", "released", "date")}${f("Last seen", "lastSeen", "date")}
       </div>
+      ${isEgg(p) ? "" : `<h3>Value by version <small>Fly Ride is the main value shown on the list</small></h3>
+      <div class="vfields">${VARIANTS.map(([k, l]) => `<label class="field"><span>${l}</span><input data-vk="${k}" type="number" min="0" step="any" value="${esc((v.variants || {})[k] ?? (k === "fr" ? v.value ?? "" : ""))}"></label>`).join("")}</div>`}
       <datalist id="demands">${["Terrible", "Low", "Medium", "High", "Very High", "Insane"].map((d) => `<option value="${d}">`).join("")}</datalist>
       <label class="check"><input type="checkbox" id="auto" ${admin.auto ? "checked" : ""}> When I change the value, add it to the graph and set Updated to today</label>
       <h3>Value history <small>each line is a point on the graph</small></h3><div id="hist"></div>
@@ -582,6 +743,12 @@
         if (last && last.date === t) last.demand = val;
         else if (!last || last.demand !== val) dh.push({ date: t, demand: val });
       }
+      if (k === "value" && val !== "") {
+        o.variants = o.variants || {};
+        o.variants.fr = val;
+        const fr = ed.querySelector('[data-vk="fr"]');
+        if (fr) fr.value = val;
+      }
       if (k === "value" && val !== "" && admin.auto) {
         const h = (o.history = o.history || []), last = h[h.length - 1], t = today();
         if (last && last.date === t) last.value = val;
@@ -591,6 +758,19 @@
         drawHist();
       }
       row(id);
+      dirty();
+    }));
+    // version values; Fly Ride also sets the main value (and its graph point)
+    ed.querySelectorAll("[data-vk]").forEach((inp) => inp.addEventListener("change", () => {
+      const o = cur(), k = inp.dataset.vk, val = inp.value.trim();
+      o.variants = o.variants || {};
+      if (val === "") delete o.variants[k]; else o.variants[k] = Number(val);
+      if (!Object.keys(o.variants).length) delete o.variants;
+      if (k === "fr" && val !== "") {
+        const main = ed.querySelector('[data-k="value"]');
+        main.value = val;
+        main.dispatchEvent(new Event("change"));
+      }
       dirty();
     }));
     $("#auto").addEventListener("change", (e) => (admin.auto = e.target.checked));
